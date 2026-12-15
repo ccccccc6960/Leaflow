@@ -1,0 +1,68 @@
+
+name: Build unsigned Leaflow IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Check Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+
+      - name: Install JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Prepare JDK path
+        run: |
+          mkdir -p "$HOME/.local/legado-toolchain/jdk21/Contents"
+          ln -s "$JAVA_HOME" "$HOME/.local/legado-toolchain/jdk21/Contents/Home"
+
+      - name: Setup OpenJDK toolchain
+        run: bash OpenJdkMobile/scripts/setup_toolchain.sh
+
+      - name: Build host JDK
+        run: |
+          T="$HOME/.local/legado-toolchain"
+          cd "$T/src/openjdk-mobile"
+          PATH="$T/tools/bin:$PATH" bash configure \
+            --with-conf-name=macosx-x86_64-server-release \
+            --with-boot-jdk="$T/jdk26/Contents/Home" \
+            --disable-warnings-as-errors \
+            --enable-headless-only
+          PATH="$T/tools/bin:$PATH" make \
+            CONF=macosx-x86_64-server-release \
+            JOBS="$(sysctl -n hw.ncpu)" jdk-image
+
+      - name: Build iOS OpenJDK
+        run: bash OpenJdkMobile/scripts/build_openjdk_ios.sh all
+
+      - name: Build Legado engine
+        run: bash LegadoJvmEngine/scripts/build_xcframework.sh
+
+      - name: Build unsigned IPA
+        run: bash Tools/build-ipa.sh
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Leaflow-unsigned-IPA
+          path: dist/*.ipa
+          if-no-files-found: error
+          retention-days: 14
