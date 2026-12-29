@@ -9,19 +9,7 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-26-intel
-            leg: intel-1
-          - runner: macos-26-intel
-            leg: intel-2
-          - runner: macos-26-intel
-            leg: intel-3
-          - runner: macos-26-intel
-            leg: intel-4
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-26-intel
     timeout-minutes: 360
 
     steps:
@@ -56,8 +44,7 @@ jobs:
           PATH="$T/tools/bin:$PATH" bash configure \
             --with-conf-name=macosx-x86_64-server-release \
             --with-boot-jdk="$T/jdk26/Contents/Home" \
-            --disable-warnings-as-errors \
-            --enable-headless-only
+            --disable-warnings-as-errors
           PATH="$T/tools/bin:$PATH" make \
             CONF=macosx-x86_64-server-release \
             JOBS="$(sysctl -n hw.ncpu)" jdk-image
@@ -74,7 +61,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Leaflow-unsigned-IPA-${{ matrix.leg }}
+          name: Leaflow-unsigned-IPA
           path: dist/*.ipa
           if-no-files-found: error
           retention-days: 14
