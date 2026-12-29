@@ -35,7 +35,7 @@ echo ">>> Boot JDK 26: $("$JDK26_DIR/Contents/Home/bin/java" -version 2>&1 | hea
 # 2. GNU M4 1.4.19 (required by autoconf 2.72)
 if [ ! -x "$TOOLS_PREFIX/bin/m4" ]; then
   M4_TGZ="$DL_DIR/m4-1.4.19.tar.gz"
-  fetch "https://mirrors.aliyun.com/gnu/m4/m4-1.4.19.tar.gz" "$M4_TGZ"
+  fetch "https://ftp.gnu.org/gnu/m4/m4-1.4.19.tar.gz" "$M4_TGZ"
   rm -rf "$SRC_DIR/m4-1.4.19"
   tar xzf "$M4_TGZ" -C "$SRC_DIR"
   (cd "$SRC_DIR/m4-1.4.19" && ./configure --prefix="$TOOLS_PREFIX" --quiet && make -j"$(sysctl -n hw.ncpu)" >/dev/null && make install >/dev/null)
@@ -45,7 +45,7 @@ echo ">>> M4: $("$TOOLS_PREFIX/bin/m4" --version | head -n 1)"
 # 3. GNU Autoconf 2.72 (required by OpenJDK configure)
 if [ ! -x "$TOOLS_PREFIX/bin/autoconf" ]; then
   AC_TGZ="$DL_DIR/autoconf-2.72.tar.gz"
-  fetch "https://mirrors.aliyun.com/gnu/autoconf/autoconf-2.72.tar.gz" "$AC_TGZ"
+  fetch "https://ftp.gnu.org/gnu/autoconf/autoconf-2.72.tar.gz" "$AC_TGZ"
   rm -rf "$SRC_DIR/autoconf-2.72"
   tar xzf "$AC_TGZ" -C "$SRC_DIR"
   (cd "$SRC_DIR/autoconf-2.72" && M4="$TOOLS_PREFIX/bin/m4" ./configure --prefix="$TOOLS_PREFIX" --quiet && make -j"$(sysctl -n hw.ncpu)" >/dev/null && make install >/dev/null)
@@ -55,7 +55,7 @@ echo ">>> Autoconf: $("$TOOLS_PREFIX/bin/autoconf" --version | head -n 1)"
 # 4. GNU Make 4.4.1 (OpenJDK requires GNU Make >= 4.0)
 if [ ! -x "$TOOLS_PREFIX/bin/make" ]; then
   MAKE_TGZ="$DL_DIR/make-4.4.1.tar.gz"
-  fetch "https://mirrors.aliyun.com/gnu/make/make-4.4.1.tar.gz" "$MAKE_TGZ"
+  fetch "https://ftp.gnu.org/gnu/make/make-4.4.1.tar.gz" "$MAKE_TGZ"
   rm -rf "$SRC_DIR/make-4.4.1"
   tar xzf "$MAKE_TGZ" -C "$SRC_DIR"
   (cd "$SRC_DIR/make-4.4.1" && ./configure --prefix="$TOOLS_PREFIX" --quiet && make -j"$(sysctl -n hw.ncpu)" >/dev/null && make install >/dev/null)
@@ -66,7 +66,7 @@ echo ">>> GNU Make: $("$TOOLS_PREFIX/bin/make" --version | head -n 1)"
 GRADLE_DIR="$TOOLCHAIN_ROOT/gradle"
 if [ ! -x "$GRADLE_DIR/bin/gradle" ]; then
   GRADLE_ZIP="$DL_DIR/gradle-8.13-bin.zip"
-  fetch "https://mirrors.cloud.tencent.com/gradle/gradle-8.13-bin.zip" "$GRADLE_ZIP"
+  fetch "https://services.gradle.org/distributions/gradle-8.13-bin.zip" "$GRADLE_ZIP"
   rm -rf "$GRADLE_DIR" "$DL_DIR/gradle-extract"
   mkdir -p "$DL_DIR/gradle-extract"
   unzip -q "$GRADLE_ZIP" -d "$DL_DIR/gradle-extract"
