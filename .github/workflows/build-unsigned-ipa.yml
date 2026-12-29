@@ -9,7 +9,19 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26-intel
+            leg: intel-1
+          - runner: macos-26-intel
+            leg: intel-2
+          - runner: macos-26-intel
+            leg: intel-3
+          - runner: macos-26-intel
+            leg: intel-4
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
 
     steps:
@@ -62,7 +74,7 @@ jobs:
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Leaflow-unsigned-IPA
+          name: Leaflow-unsigned-IPA-${{ matrix.leg }}
           path: dist/*.ipa
           if-no-files-found: error
           retention-days: 14
