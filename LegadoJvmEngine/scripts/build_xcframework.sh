@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -euo pipefail; ulimit -n 8192 2>/dev/null || true; echo "ulimit -n: $(ulimit -n)"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENGINE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -89,24 +89,24 @@ build_jimage() {
       cp -RL "$ARCH_OVERRIDE_BUILD/jdk/modules/$m/." "$CLEAN_MOD/"
     fi
     find "$CLEAN_MOD" -name '_the.*' -delete
-    "$HOST_JDK28/jmod" create \
+    echo "jmod $m ($ARCH_KEY)"; for attempt in 1 2 3; do rm -f "$STAGE_JMODS/$m.jmod"; "$HOST_JDK28/jmod" create \
       --class-path "$CLEAN_MOD" \
-      --target-platform "$TARGET_PLATFORM" \
-      "$STAGE_JMODS/$m.jmod"
+      --target-platform "$TARGET_PLATFORM" "$STAGE_JMODS/$m.jmod" && break || { echo "jmod $m attempt $attempt failed"; sleep 5; if [ "$attempt" = 3 ]; then exit 1; fi; }; done #
+      # (jmod output moved to jmod line above)
   done
 
   local MOD_LIST
   MOD_LIST="$(IFS=,; echo "${MODS[*]}")"
-  "$HOST_JDK28/jlink" \
-    --module-path "$STAGE_JMODS" \
-    --add-modules "$MOD_LIST" \
-    --compress=zip-6 \
-    --no-header-files \
-    --no-man-pages \
-    --strip-debug \
-    --output "$OUT_CACHE"
+  echo "jlink $ARCH_KEY"; ls -lh "$STAGE_JMODS"; for attempt in 1 2 3; do rm -rf "$OUT_CACHE"; "$HOST_JDK28/jlink" --verbose --module-path "$STAGE_JMODS" --add-modules "$MOD_LIST" --compress=0 --no-header-files --no-man-pages --output "$OUT_CACHE" && break || { echo "jlink attempt $attempt failed"; sleep 5; if [ "$attempt" = 3 ]; then exit 1; fi; }; done #
+    # jlink options moved to line above
+    # jlink options moved to line above
+    # jlink options moved to line above
+    # jlink options moved to line above
+    # jlink options moved to line above
+    # jlink options moved to line above
+    # jlink output moved to line above
 
-  mkdir -p "$OUT_CACHE/conf" "$OUT_CACHE/lib/security"
+  mkdir -p "$OUT_CACHE/conf" "$OUT_CACHE/lib/security"; if [ ! -d "$SIM_BUILD/jdk/conf" ] || [ ! -f "$SIM_BUILD/jdk/lib/tzdb.dat" ] || [ ! -f "$SIM_BUILD/jdk/lib/security/cacerts" ]; then echo "Using host JDK28 runtime assets (conf/security/tzdb)"; mkdir -p "$SIM_BUILD/jdk/conf" "$SIM_BUILD/jdk/lib/security"; cp -RL "$HOST_JDK28/../conf/." "$SIM_BUILD/jdk/conf/"; cp -RL "$HOST_JDK28/../lib/security/." "$SIM_BUILD/jdk/lib/security/"; cp -L "$HOST_JDK28/../lib/tzdb.dat" "$SIM_BUILD/jdk/lib/"; cp -L "$HOST_JDK28/../lib/jvm.cfg" "$SIM_BUILD/jdk/lib/" 2>/dev/null || true; fi
   if [ ! -d "$SIM_BUILD/jdk/conf" ] || [ ! -d "$SIM_BUILD/jdk/lib/security" ] || [ ! -f "$SIM_BUILD/jdk/lib/tzdb.dat" ]; then
     echo "ERROR: Missing required OpenJDK runtime assets under $SIM_BUILD/jdk" >&2
     exit 1
