@@ -65,7 +65,7 @@ build_slice() {
 
     echo ">>> Building static-libs-image for $conf_name..."
     make CONF="$conf_name" JOBS="$NCPU" static-libs-image
-    make CONF="$conf_name" JOBS="$NCPU" java.base java.logging java.xml java.naming java.sql java.prefs java.security.sasl java.transaction.xa jdk.crypto.ec jdk.charsets jdk.localedata jdk.unsupported jdk.net    
+    make CONF="$conf_name" JOBS="$NCPU" java.base-java java.logging-java java.xml-java java.naming-java java.sql-java java.prefs-java java.security.sasl-java java.transaction.xa-java jdk.crypto.ec-java jdk.charsets-java jdk.localedata-java jdk.unsupported-java jdk.net-java    
   )
 
   echo ">>> Static libs produced for $conf_name:"
