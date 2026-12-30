@@ -82,6 +82,12 @@ build_jimage() {
     fi
     local CLEAN_MOD="$STAGE_CLEAN/$m"
     mkdir -p "$CLEAN_MOD"
+    # Seed with host JDK module (complete generated classes/resources), then
+    # overlay iOS module classes so arch/platform classes stay iOS-specific.
+    # iOS *-java targets alone produce incomplete exploded modules
+    # (e.g. jdk.crypto.ec was 414B) and jlink died ClosedChannelException.
+    local HOST_MOD="$OPENJDK_BUILD_ROOT/macosx-x86_64-server-release/jdk/modules/$m"
+    if [ -d "$HOST_MOD" ]; then cp -RL "$HOST_MOD/." "$CLEAN_MOD/"; fi
     # Copy base module without OpenJDK build stamp/metadata files (_the.*)
     cp -RL "$BASE_DIR/." "$CLEAN_MOD/"
     # Overlay architecture-specific classes (e.g. Architecture.class, PlatformProps.class) for device arm64
@@ -89,6 +95,7 @@ build_jimage() {
       cp -RL "$ARCH_OVERRIDE_BUILD/jdk/modules/$m/." "$CLEAN_MOD/"
     fi
     find "$CLEAN_MOD" -name '_the.*' -delete
+    find "$CLEAN_MOD" \( -name '*.dylib' -o -name '*.so' -o -name '*.a' \) -delete
     echo "jmod $m ($ARCH_KEY)"; for attempt in 1 2 3; do rm -f "$STAGE_JMODS/$m.jmod"; "$HOST_JDK28/jmod" create \
       --class-path "$CLEAN_MOD" \
       --target-platform "$TARGET_PLATFORM" "$STAGE_JMODS/$m.jmod" && break || { echo "jmod $m attempt $attempt failed"; sleep 5; if [ "$attempt" = 3 ]; then exit 1; fi; }; done #
@@ -97,7 +104,26 @@ build_jimage() {
 
   local MOD_LIST
   MOD_LIST="$(IFS=,; echo "${MODS[*]}")"
-  echo "jlink $ARCH_KEY"; ls -lh "$STAGE_JMODS"; for attempt in 1 2 3; do rm -rf "$OUT_CACHE"; "$HOST_JDK28/jlink" --verbose --module-path "$STAGE_JMODS" --add-modules "$MOD_LIST" --compress=0 --no-header-files --no-man-pages --output "$OUT_CACHE" && break || { echo "jlink attempt $attempt failed"; sleep 5; if [ "$attempt" = 3 ]; then exit 1; fi; }; done #
+  echo "jlink $ARCH_KEY"; ls -lh "$STAGE_JMODS"
+  # jlink died with ClosedChannelException on every plain retry (run #11).
+  # Try in order, first success wins: single-threaded ForkJoinPool (avoid
+  # parallel channel race), then no compress-resources plugin, then
+  # without the near-empty jdk.crypto.ec module.
+  local MOD_LIST_NOEC
+  MOD_LIST_NOEC="$(printf '%s' "$MOD_LIST" | sed 's/jdk\.crypto\.ec,//; s/,jdk\.crypto\.ec//')"
+  local JLINK_OK=0
+  for strategy in 1 2 3; do
+    rm -rf "$OUT_CACHE"
+    echo "jlink strategy $strategy ($ARCH_KEY)"
+    case "$strategy" in
+      1) "$HOST_JDK28/jlink" -J-Djava.util.concurrent.ForkJoinPool.common.parallelism=1 -J-Xmx4g --verbose --module-path "$STAGE_JMODS" --add-modules "$MOD_LIST" --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1 ;;
+      2) "$HOST_JDK28/jlink" -J-Djava.util.concurrent.ForkJoinPool.common.parallelism=1 -J-Xmx4g --verbose --module-path "$STAGE_JMODS" --add-modules "$MOD_LIST" --disable-plugin=compress-resources --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1 ;;
+      3) "$HOST_JDK28/jlink" -J-Djava.util.concurrent.ForkJoinPool.common.parallelism=1 -J-Xmx4g --verbose --module-path "$STAGE_JMODS" --add-modules "$MOD_LIST_NOEC" --disable-plugin=compress-resources --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1 ;;
+    esac
+    if [ "$JLINK_OK" = 1 ]; then echo "jlink strategy $strategy succeeded ($ARCH_KEY)"; break; fi
+    echo "jlink strategy $strategy failed ($ARCH_KEY)"
+  done
+  if [ "$JLINK_OK" != 1 ]; then echo "ERROR: all jlink strategies failed ($ARCH_KEY)" >&2; exit 1; fi
     # jlink options moved to line above
     # jlink options moved to line above
     # jlink options moved to line above
