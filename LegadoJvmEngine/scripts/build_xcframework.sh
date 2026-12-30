@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-set -euo pipefail; ulimit -n 8192 2>/dev/null || true; echo "ulimit -n: $(ulimit -n)"
+set -euo pipefail; ulimit -n 65536 2>/dev/null || ulimit -n 8192 2>/dev/null || true; echo "ulimit -n: $(ulimit -n)"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ENGINE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -111,17 +111,24 @@ build_jimage() {
   # without the near-empty jdk.crypto.ec module.
   local MOD_LIST_NOEC
   MOD_LIST_NOEC="$(printf '%s' "$MOD_LIST" | sed 's/jdk\.crypto\.ec,//; s/,jdk\.crypto\.ec//')"
+  "$HOST_JDK28/jlink" --list-plugins || true
   local JLINK_OK=0
-  for strategy in 1 2 3; do
+  for strategy in 1 2 3 4 5 6; do
     rm -rf "$OUT_CACHE"
     echo "jlink strategy $strategy ($ARCH_KEY)"
     case "$strategy" in
-      1) "$HOST_JDK28/jlink" -J-Djava.util.concurrent.ForkJoinPool.common.parallelism=1 -J-Xmx4g --verbose --module-path "$STAGE_JMODS" --add-modules "$MOD_LIST" --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1 ;;
-      2) "$HOST_JDK28/jlink" -J-Djava.util.concurrent.ForkJoinPool.common.parallelism=1 -J-Xmx4g --verbose --module-path "$STAGE_JMODS" --add-modules "$MOD_LIST" --disable-plugin=compress-resources --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1 ;;
-      3) "$HOST_JDK28/jlink" -J-Djava.util.concurrent.ForkJoinPool.common.parallelism=1 -J-Xmx4g --verbose --module-path "$STAGE_JMODS" --add-modules "$MOD_LIST_NOEC" --disable-plugin=compress-resources --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1 ;;
+      1) "$HOST_JDK28/jlink" -J-Xmx4g --verbose --module-path "$STAGE_JMODS" --add-modules "$MOD_LIST" --compress=zip-0 --strip-debug --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1 ;;
+      2) "$HOST_JDK28/jlink" -J-Xmx4g --verbose --module-path "$STAGE_JMODS" --add-modules "$MOD_LIST_NOEC" --compress=zip-0 --strip-debug --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1 ;;
+      3) "$HOST_JDK28/jlink" -J-Xmx4g --verbose --module-path "$STAGE_CLEAN" --add-modules "$MOD_LIST" --compress=zip-0 --strip-debug --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1 ;;
+      4) "$HOST_JDK28/jlink" -J-Xmx4g --verbose --module-path "$STAGE_CLEAN" --add-modules "$MOD_LIST_NOEC" --compress=zip-0 --strip-debug --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1 ;;
+      5) "$HOST_JDK28/jlink" -J-Xmx4g --verbose --module-path "$STAGE_JMODS" --add-modules "$MOD_LIST" --disable-plugin=compress --strip-debug --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1 ;;
+      6) for host_jmods in "$OPENJDK_BUILD_ROOT/macosx-x86_64-server-release/images/jdk/jmods" "$HOST_JDK28/../jmods" "$OPENJDK_BUILD_ROOT/macosx-x86_64-server-release/jdk/jmods"; do if [ -f "$host_jmods/java.base.jmod" ]; then echo "WARNING: host jmods fallback: $host_jmods"; "$HOST_JDK28/jlink" -J-Xmx4g --verbose --module-path "$host_jmods" --add-modules "$MOD_LIST" --compress=zip-0 --strip-debug --no-header-files --no-man-pages --output "$OUT_CACHE" && JLINK_OK=1; break; fi; done ;;
     esac
     if [ "$JLINK_OK" = 1 ]; then echo "jlink strategy $strategy succeeded ($ARCH_KEY)"; break; fi
     echo "jlink strategy $strategy failed ($ARCH_KEY)"
+    if [ "$strategy" = 5 ]; then
+      for diag_mod in "${MODS[@]}"; do rm -rf "$OUT_CACHE-diag"; echo "jlink diag module $diag_mod ($ARCH_KEY)"; "$HOST_JDK28/jlink" -J-Xmx4g --module-path "$STAGE_JMODS" --add-modules "$diag_mod" --compress=zip-0 --strip-debug --no-header-files --no-man-pages --output "$OUT_CACHE-diag" && echo "diag $diag_mod OK" || echo "diag $diag_mod FAILED"; rm -rf "$OUT_CACHE-diag"; done
+    fi
   done
   if [ "$JLINK_OK" != 1 ]; then echo "ERROR: all jlink strategies failed ($ARCH_KEY)" >&2; exit 1; fi
     # jlink options moved to line above
