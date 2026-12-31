@@ -95,8 +95,8 @@ repls = [
   return dummy;
 }'''),
     ("fetch_bcp_from_context",
-     r"address os::fetch_bcp_from_context\(const void\* ucVoid\) \{\s*ShouldNotCallThis\(\);\s*return nullptr;\s*\}",
-     '''address os::fetch_bcp_from_context(const void* ucVoid) {
+     r"(?:address|intptr_t\*)\s+os::fetch_bcp_from_context\s*\(const void\*\s+ucVoid\)\s*\{\s*ShouldNotCallThis\(\);\s*return nullptr;\s*\}",
+     '''intptr_t* os::fetch_bcp_from_context(const void* ucVoid) {
   // Leaflow: Apple ucontext implementation (was ShouldNotCallThis)
   (void)ucVoid;
   return nullptr;
