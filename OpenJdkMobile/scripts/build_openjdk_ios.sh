@@ -121,6 +121,62 @@ if grep -A5 -E 'ucontext_get_pc|ucontext_set_pc|fetch_frame_from_context|fetch_b
 fi
 echo "bsd_zero ucontext patch applied and verified: $BSD_ZERO_CPP"
 
+# VMError::report after JVM_handle_bsd_signal calls os::print_context and
+# os::print_register_info, which are also ShouldNotCallThis() stubs in
+# bsd_zero, so the error report itself recursed into a fatal crash. Replace
+# both with no-ops (print_register_info still reports the pc). Separate
+# marker so a checkout that already has the ucontext patch above still
+# gets this one applied.
+if grep -q 'Leaflow: print_context no-op' "$BSD_ZERO_CPP"; then
+  echo "bsd_zero print_context patch already applied, skipping."
+else
+  python3 - "$BSD_ZERO_CPP" <<'PYEOF'
+import re, sys
+path = sys.argv[1]
+with open(path) as f:
+    src = f.read()
+repls = [
+    ("print_context",
+     r"void os::print_context\s*\(outputStream\s*\*\s*st,\s*const void\s*\*\s*context\)\s*\{\s*ShouldNotCallThis\(\);\s*\}",
+     '''void os::print_context(outputStream* st, const void* context) {
+  // Leaflow: print_context no-op (was a fatal stub); VMError::report calls
+  // this after a fatal signal and must not recurse into another crash.
+  (void)context;
+  if (st != nullptr) {
+    st->print_cr("Registers: (not available on bsd_zero)");
+  }
+}'''),
+    ("print_register_info",
+     r"void os::print_register_info\s*\(outputStream\s*\*\s*st,\s*const void\s*\*\s*context,\s*int&\s*continuation\)\s*\{\s*ShouldNotCallThis\(\);\s*\}",
+     '''void os::print_register_info(outputStream *st, const void *context, int& continuation) {
+  // Leaflow: print_register_info no-op (was a fatal stub).
+  (void)continuation;
+  if (st != nullptr && context != nullptr) {
+    st->print_cr("pc=%p", (void*)os::Posix::ucontext_get_pc((const ucontext_t*)context));
+  }
+}'''),
+]
+for name, pattern, new in repls:
+    src, n = re.subn(pattern, lambda m, r=new: r, src, count=1)
+    if n != 1:
+        print(f"ERROR: expected original for {name} not found in {path}", file=sys.stderr)
+        idx = src.find(name)
+        print("--- context ---" if idx >= 0 else "--- name not found, file head ---", file=sys.stderr)
+        print(src[max(0, idx - 200):idx + 600] if idx >= 0 else src[:1000], file=sys.stderr)
+        sys.exit(1)
+with open(path, "w") as f:
+    f.write(src)
+print(f"patched {path}")
+PYEOF
+fi
+if grep -A5 -E 'os::print_context|os::print_register_info' "$BSD_ZERO_CPP" | grep -q 'ShouldNotCallThis'; then
+  echo "ERROR: ShouldNotCallThis still present in bsd_zero print_context/print_register_info" >&2
+  exit 1
+fi
+grep -q 'Leaflow: print_context no-op' "$BSD_ZERO_CPP" || { echo "ERROR: print_context patch missing after patch" >&2; exit 1; }
+grep -q 'Leaflow: print_register_info no-op' "$BSD_ZERO_CPP" || { echo "ERROR: print_register_info patch missing after patch" >&2; exit 1; }
+echo "bsd_zero print_context patch applied and verified: $BSD_ZERO_CPP"
+
 build_slice() {
   local conf_name="$1"
   local target_triple="$2"
