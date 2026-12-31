@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
 MODE="${1:-sim-x86_64}" # sim-x86_64 | sim-arm64 | device | all
 TOOLCHAIN_ROOT="$HOME/.local/legado-toolchain"
 export PATH="$TOOLCHAIN_ROOT/tools/bin:$PATH"
-
 JDK26_HOME="$TOOLCHAIN_ROOT/jdk26/Contents/Home"
+
 MOBILE_SRC="$TOOLCHAIN_ROOT/src/openjdk-mobile"
 LIBFFI_OUT="$TOOLCHAIN_ROOT/libffi-ios"
 CUPS_INC="$(xcrun --sdk macosx --show-sdk-path)/usr/include"
@@ -15,6 +14,112 @@ if [ ! -d "$MOBILE_SRC" ]; then
   echo "ERROR: $MOBILE_SRC not found. Run OpenJdkMobile/scripts/setup_toolchain.sh first." >&2
   exit 1
 fi
+
+# Fix iOS crash: openjdk/mobile bsd_zero ucontext helpers are
+# ShouldNotCallThis(), but JVM_handle_bsd_signal -> ucontext_get_pc is
+# reached during JNI_CreateJavaVM on Apple platforms. Patch them in the
+# checked-out mobile source before building (idempotent).
+BSD_ZERO_CPP="$MOBILE_SRC/src/hotspot/os_cpu/bsd_zero/os_bsd_zero.cpp"
+if grep -q 'Leaflow: Apple ucontext' "$BSD_ZERO_CPP"; then
+  echo "bsd_zero ucontext patch already applied, skipping."
+else
+  python3 - "$BSD_ZERO_CPP" <<'PYEOF'
+import re, sys
+path = sys.argv[1]
+with open(path) as f:
+    src = f.read()
+repls = [
+    ("ucontext_get_pc",
+     r"address os::Posix::ucontext_get_pc\(const ucontext_t\* uc\) \{\s*ShouldNotCallThis\(\);\s*return nullptr;\s*\}",
+     '''address os::Posix::ucontext_get_pc(const ucontext_t* uc) {
+  // Leaflow: Apple ucontext implementation (was ShouldNotCallThis)
+#if defined(__APPLE__) && defined(__aarch64__)
+  return (address)uc->uc_mcontext->__ss.__pc;
+#elif defined(__APPLE__) && defined(__x86_64__)
+  return (address)uc->uc_mcontext->__ss.__rip;
+#else
+  return nullptr;
+#endif
+}'''),
+    ("ucontext_set_pc",
+     r"void os::Posix::ucontext_set_pc\(ucontext_t \* uc, address pc\) \{\s*ShouldNotCallThis\(\);\s*\}",
+     '''void os::Posix::ucontext_set_pc(ucontext_t * uc, address pc) {
+  // Leaflow: Apple ucontext implementation (was ShouldNotCallThis)
+#if defined(__APPLE__) && defined(__aarch64__)
+  uc->uc_mcontext->__ss.__pc = (uint64_t)pc;
+#elif defined(__APPLE__) && defined(__x86_64__)
+  uc->uc_mcontext->__ss.__rip = (uint64_t)pc;
+#else
+  (void)uc;
+  (void)pc;
+#endif
+}'''),
+    ("fetch_frame_from_context(const void* ucVoid,",
+     r"address os::fetch_frame_from_context\(const void\* ucVoid,\s*intptr_t\*\* ret_sp,\s*intptr_t\*\* ret_fp\) \{\s*ShouldNotCallThis\(\);\s*return nullptr;\s*\}",
+     '''address os::fetch_frame_from_context(const void* ucVoid,
+                                     intptr_t** ret_sp,
+                                     intptr_t** ret_fp) {
+  // Leaflow: Apple ucontext implementation (was ShouldNotCallThis);
+  // return type is address in this tree (cf. bsd_aarch64), not ExtendedPC.
+  const ucontext_t* uc = (const ucontext_t*)ucVoid;
+#if defined(__APPLE__) && defined(__aarch64__)
+  *ret_sp = (intptr_t*)uc->uc_mcontext->__ss.__sp;
+  *ret_fp = (intptr_t*)uc->uc_mcontext->__ss.__fp;
+  return (address)uc->uc_mcontext->__ss.__pc;
+#elif defined(__APPLE__) && defined(__x86_64__)
+  *ret_sp = (intptr_t*)uc->uc_mcontext->__ss.__rsp;
+  *ret_fp = (intptr_t*)uc->uc_mcontext->__ss.__rbp;
+  return (address)uc->uc_mcontext->__ss.__rip;
+#else
+  (void)uc;
+  *ret_sp = nullptr;
+  *ret_fp = nullptr;
+  return nullptr;
+#endif
+}'''),
+    ("frame os::fetch_frame_from_context(const void* ucVoid)",
+     r"frame os::fetch_frame_from_context\(const void\* ucVoid\) \{\s*ShouldNotCallThis\(\);\s*return frame\(\);\s*\}",
+     '''frame os::fetch_frame_from_context(const void* ucVoid) {
+  // Leaflow: Apple ucontext implementation (was ShouldNotCallThis);
+  // Zero frame has no (sp, fp, pc) ctor (cf. linux_zero dummy frame).
+  intptr_t* sp = nullptr;
+  intptr_t* fp = nullptr;
+  address epc = os::fetch_frame_from_context(ucVoid, &sp, &fp);
+  (void)fp;
+  if (epc == nullptr || sp == nullptr) {
+    return frame();
+  }
+  frame dummy = frame();
+  dummy.set_sp(sp);
+  dummy.set_pc(epc);
+  return dummy;
+}'''),
+    ("fetch_bcp_from_context",
+     r"address os::fetch_bcp_from_context\(const void\* ucVoid\) \{\s*ShouldNotCallThis\(\);\s*return nullptr;\s*\}",
+     '''address os::fetch_bcp_from_context(const void* ucVoid) {
+  // Leaflow: Apple ucontext implementation (was ShouldNotCallThis)
+  (void)ucVoid;
+  return nullptr;
+}'''),
+]
+for name, pattern, new in repls:
+    src, n = re.subn(pattern, lambda m: new, src, count=1)
+    if n != 1:
+        print(f"ERROR: expected original for {name} not found in {path}", file=sys.stderr)
+        idx = src.find(name)
+        print("--- context ---" if idx >= 0 else "--- name not found, file head ---", file=sys.stderr)
+        print(src[max(0, idx - 200):idx + 600] if idx >= 0 else src[:1000], file=sys.stderr)
+        sys.exit(1)
+with open(path, "w") as f:
+    f.write(src)
+print(f"patched {path}")
+PYEOF
+fi
+if grep -A5 -E 'ucontext_get_pc|ucontext_set_pc|fetch_frame_from_context|fetch_bcp_from_context' "$BSD_ZERO_CPP" | grep -q '^[[:space:]]*ShouldNotCallThis'; then
+  echo "ERROR: ShouldNotCallThis still present in bsd_zero ucontext helpers" >&2
+  exit 1
+fi
+echo "bsd_zero ucontext patch applied and verified: $BSD_ZERO_CPP"
 
 build_slice() {
   local conf_name="$1"
@@ -62,12 +167,10 @@ build_slice() {
     else
       echo ">>> Reusing existing configure: build/$conf_name/spec.gmk"
     fi
-
     echo ">>> Building static-libs-image for $conf_name..."
     make CONF="$conf_name" JOBS="$NCPU" static-libs-image
-    make CONF="$conf_name" JOBS="$NCPU" java.base-java java.logging-java java.xml-java java.naming-java java.sql-java java.prefs-java java.security.sasl-java java.transaction.xa-java jdk.crypto.ec-java jdk.charsets-java jdk.localedata-java jdk.unsupported-java jdk.net-java    
+    make CONF="$conf_name" JOBS="$NCPU" java.base-java java.logging-java java.xml-java java.naming-java java.sql-java java.prefs-java java.security.sasl-java java.transaction.xa-java jdk.crypto.ec-java jdk.charsets-java jdk.localedata-java jdk.unsupported-java jdk.net-java
   )
-
   echo ">>> Static libs produced for $conf_name:"
   ls -lh "$MOBILE_SRC/build/$conf_name/images/static-libs/lib/"*.a "$MOBILE_SRC/build/$conf_name/images/static-libs/lib/zero/libjvm.a"
 }
