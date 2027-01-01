@@ -229,10 +229,14 @@ build_slice() {
   # "JNI_OnLoad_<lib>") (see RTLD_DEFAULT patch in build_openjdk_ios.sh), so
   # those entry points MUST be exported from this framework. Fail the build
   # here instead of crashing in NativeLookup on device (#22).
-  for sym in _JNI_OnLoad_java _JNI_OnLoad_zip _JNI_OnLoad_net _JNI_OnLoad_nio _JNI_CreateJavaVM; do
-    if ! nm -gU "$FW_DIR/LegadoCoreEngine" | grep -q " $sym$"; then
+    # Capture nm output once: piping nm into grep -q under pipefail made
+    # grep's early exit kill nm with Broken pipe and fail the check even
+    # though the symbol was exported (run #24 false negative).
+    EXPORTED_SYMS="$(nm -gU "$FW_DIR/LegadoCoreEngine")"
+    for sym in _JNI_OnLoad_java _JNI_OnLoad_zip _JNI_OnLoad_net _JNI_OnLoad_nio _JNI_CreateJavaVM; do
+    if ! grep -q " $sym$" <<<"$EXPORTED_SYMS"; then
       echo "ERROR: $sym not exported from $FW_DIR/LegadoCoreEngine ($SLICE_NAME)" >&2
-      nm -gU "$FW_DIR/LegadoCoreEngine" | grep -i 'JNI_OnLoad' >&2 || true
+      grep -i 'JNI_OnLoad' <<<"$EXPORTED_SYMS" >&2 || true
       exit 1
     fi
   done
