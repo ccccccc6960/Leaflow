@@ -254,7 +254,7 @@ echo "crash-report audit v2 patch applied and verified: $BSD_ZERO_CPP, $OS_CPP"
 # NativeLookup::lookup -> ZeroInterpreter::main_loop, bad address):
 # the static JDK is linked into LegadoCoreEngine.framework, NOT the main
 # app executable. Upstream getProcessHandle() returns
-# dlopen(NULL, RTLD_LAZY | RTLD_FIRST), which on Darwin searches ONLY the
+# dlopen(NULL, RTLD_FIRST) / ::dlopen(nullptr, RTLD_FIRST), which on Darwin searches ONLY the
 # main executable, so dlsym for JNI_OnLoad_java / JNI_OnLoad_zip / ...
 # (NativeLibraries.c findBuiltinLib) fails, native methods of java.lang
 # classes never register, and the interpreter calls a null/garbage entry.
@@ -263,13 +263,13 @@ JNI_UTIL_MD="$MOBILE_SRC/src/java.base/unix/native/libjava/jni_util_md.c"
 OS_POSIX_CPP="$MOBILE_SRC/src/hotspot/os/posix/os_posix.cpp"
 python3 - "$JNI_UTIL_MD" "$OS_POSIX_CPP" <<'PYEOF'
 import sys
-for path in sys.argv[1:]:
+for path, old in [(sys.argv[1], 'dlopen(NULL, RTLD_FIRST)'), (sys.argv[2], '::dlopen(nullptr, RTLD_FIRST)')]:
     with open(path) as f:
         src = f.read()
     if 'Leaflow: RTLD_DEFAULT' in src:
         print('RTLD_DEFAULT patch already applied: ' + path)
         continue
-    old = 'dlopen(NULL, RTLD_LAZY | RTLD_FIRST)'
+ 
     count = src.count(old)
     if count != 1:
         print('ERROR: expected exactly 1 occurrence of ' + repr(old) + ' in ' + path + ', found ' + str(count), file=sys.stderr)
