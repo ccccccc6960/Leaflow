@@ -205,7 +205,7 @@ with open(os_path) as f:
 for sig in ["frame os::get_sender_for_C_frame(frame* fr)",
             "os::Posix::ucontext_get_pc", "os::Posix::ucontext_set_pc",
             "os::fetch_frame_from_context", "os::fetch_bcp_from_context",
-            "bool os::pd_hotspot_signal_handler",
+            "bool PosixSignals::pd_hotspot_signal_handler",
             "void os::print_context", "void os::print_register_info"]:
     if sig not in bsd:
         print(f"ERROR: audited signature {sig!r} not found in {bsd_path}", file=sys.stderr)
@@ -213,11 +213,11 @@ for sig in ["frame os::get_sender_for_C_frame(frame* fr)",
 count = bsd.count("ShouldNotCallThis();")
 if "Leaflow: crash-report audit v2" in bsd and count == 0:
     print("bsd_zero part already applied")
-elif count == 6:
-    bsd = bsd.replace("ShouldNotCallThis();",
+elif count == 5:
+    commented = chr(10).join(["/*if (thread->thread_state() == _thread_in_Java) {", "      ShouldNotCallThis();", "    }", "    else*/"]); assert bsd.count(commented) == 1, f"ERROR: commented-out ShouldNotCallThis block not found exactly once in {bsd_path}"; bsd = bsd.replace(commented, chr(10).join(["/*if (thread->thread_state() == _thread_in_Java) {", "      Leaflow: commented-out stub removed (a /* */ marker here would close the comment early)", "    }", "    else*/"])); bsd = bsd.replace("ShouldNotCallThis();",
         "/* Leaflow: crash-report audit v2: safe no-op, fall through to the safe return below */")
 else:
-    print(f"ERROR: expected 6 remaining ShouldNotCallThis(); in {bsd_path} "
+    print(f"ERROR: expected 5 remaining ShouldNotCallThis(); in {bsd_path} "
           f"(get_sender_for_C_frame + pd_hotspot_signal_handler), found {count}", file=sys.stderr)
     sys.exit(1)
 if "ShouldNotCallThis();" in bsd:
