@@ -121,10 +121,20 @@ echo ">>> libffi sim-x86_64: $(lipo -info "$LIBFFI_OUT/simulator-x86_64/libffi.a
 echo ">>> libffi sim-arm64:  $(lipo -info "$LIBFFI_OUT/simulator-arm64/libffi.a")"
 
 # 7. Shallow clone openjdk/mobile
+# Pinned: unpinned HEAD drift made builds non-reproducible (master @ 2026-11-05).
+OPENJDK_MOBILE_COMMIT="c13417aa36f8f44755d0984b58aa735d0b41f233"
 MOBILE_SRC="$SRC_DIR/openjdk-mobile"
 if [ ! -d "$MOBILE_SRC/.git" ]; then
   echo ">>> Shallow cloning openjdk/mobile..."
-  git clone --depth 1 https://github.com/openjdk/mobile.git "$MOBILE_SRC"
+  git init -q "$MOBILE_SRC"
+  git -C "$MOBILE_SRC" remote add origin https://github.com/openjdk/mobile.git
+  git -C "$MOBILE_SRC" fetch --depth 1 origin "$OPENJDK_MOBILE_COMMIT"
+  git -C "$MOBILE_SRC" checkout -q FETCH_HEAD
 fi
-echo ">>> openjdk/mobile HEAD: $(git -C "$MOBILE_SRC" log -1 --oneline)"
+ACTUAL_MOBILE_COMMIT="$(git -C "$MOBILE_SRC" rev-parse HEAD)"
+if [ "$ACTUAL_MOBILE_COMMIT" != "$OPENJDK_MOBILE_COMMIT" ]; then
+  echo "ERROR: openjdk/mobile is $ACTUAL_MOBILE_COMMIT, expected pinned $OPENJDK_MOBILE_COMMIT; delete $MOBILE_SRC and re-run" >&2
+  exit 1
+fi
+echo ">>> openjdk/mobile pinned at $ACTUAL_MOBILE_COMMIT"
 echo ">>> ALL TOOLCHAIN PREREQUISITES READY!"
