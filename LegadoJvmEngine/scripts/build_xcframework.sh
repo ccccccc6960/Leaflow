@@ -213,7 +213,7 @@ build_slice() {
     FORCE_LIBS+=("-Wl,-force_load,$lib")
   done
 
-  "$CLANGXX" -std=c++17 -O2 -fobjc-arc -fobjc-arc-exceptions -dynamiclib \
+  "$CLANGXX" -std=c++17 -O2 -fobjc-arc -fobjc-arc-exceptions -dynamiclib -Wl,-export_dynamic \
     -target "$TARGET_TRIPLE" \
     -isysroot "$SDK_PATH" \
     -install_name "@rpath/LegadoCoreEngine.framework/LegadoCoreEngine" \
@@ -225,6 +225,18 @@ build_slice() {
     -framework Foundation -framework CoreFoundation -framework Security \
     -lz -liconv -lc++ \
     -o "$FW_DIR/LegadoCoreEngine"
+  # Static-JDK builtin libraries are found at runtime by dlsym(RTLD_DEFAULT,
+  # "JNI_OnLoad_<lib>") (see RTLD_DEFAULT patch in build_openjdk_ios.sh), so
+  # those entry points MUST be exported from this framework. Fail the build
+  # here instead of crashing in NativeLookup on device (#22).
+  for sym in _JNI_OnLoad_java _JNI_OnLoad_zip _JNI_OnLoad_net _JNI_OnLoad_nio _JNI_CreateJavaVM; do
+    if ! nm -gU "$FW_DIR/LegadoCoreEngine" | grep -q " $sym$"; then
+      echo "ERROR: $sym not exported from $FW_DIR/LegadoCoreEngine ($SLICE_NAME)" >&2
+      nm -gU "$FW_DIR/LegadoCoreEngine" | grep -i 'JNI_OnLoad' >&2 || true
+      exit 1
+    fi
+  done
+  echo ">>> Exported JNI_OnLoad_java/zip/net/nio + JNI_CreateJavaVM verified ($SLICE_NAME)"
 
   # Public header & modulemap
   cp "$ENGINE_DIR/objc/LegadoEngine.h" "$FW_DIR/Headers/LegadoEngine.h"
