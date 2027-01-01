@@ -250,6 +250,39 @@ grep -q 'Leaflow: crash-report audit v2' "$BSD_ZERO_CPP" || { echo "ERROR: crash
 grep -q 'Leaflow: print_tos_pc no-op' "$OS_CPP" || { echo "ERROR: print_tos_pc patch missing in $OS_CPP" >&2; exit 1; }
 echo "crash-report audit v2 patch applied and verified: $BSD_ZERO_CPP, $OS_CPP"
 
+# Fix #22 crash (JNI_CreateJavaVM -> initialize_java_lang_classes ->
+# NativeLookup::lookup -> ZeroInterpreter::main_loop, bad address):
+# the static JDK is linked into LegadoCoreEngine.framework, NOT the main
+# app executable. Upstream getProcessHandle() returns
+# dlopen(NULL, RTLD_LAZY | RTLD_FIRST), which on Darwin searches ONLY the
+# main executable, so dlsym for JNI_OnLoad_java / JNI_OnLoad_zip / ...
+# (NativeLibraries.c findBuiltinLib) fails, native methods of java.lang
+# classes never register, and the interpreter calls a null/garbage entry.
+# RTLD_DEFAULT searches every loaded image, including our framework.
+JNI_UTIL_MD="$MOBILE_SRC/src/java.base/unix/native/libjava/jni_util_md.c"
+OS_POSIX_CPP="$MOBILE_SRC/src/hotspot/os/posix/os_posix.cpp"
+python3 - "$JNI_UTIL_MD" "$OS_POSIX_CPP" <<'PYEOF'
+import sys
+for path in sys.argv[1:]:
+    with open(path) as f:
+        src = f.read()
+    if 'Leaflow: RTLD_DEFAULT' in src:
+        print('RTLD_DEFAULT patch already applied: ' + path)
+        continue
+    old = 'dlopen(NULL, RTLD_LAZY | RTLD_FIRST)'
+    count = src.count(old)
+    if count != 1:
+        print('ERROR: expected exactly 1 occurrence of ' + repr(old) + ' in ' + path + ', found ' + str(count), file=sys.stderr)
+        sys.exit(1)
+    new = 'RTLD_DEFAULT /* Leaflow: RTLD_DEFAULT - static JDK lives in LegadoCoreEngine.framework, not the main executable */'
+    with open(path, 'w') as f:
+        f.write(src.replace(old, new))
+    print('Patched static native lookup to RTLD_DEFAULT: ' + path)
+PYEOF
+grep -q 'Leaflow: RTLD_DEFAULT' "$JNI_UTIL_MD" || { echo "ERROR: RTLD_DEFAULT patch missing in $JNI_UTIL_MD" >&2; exit 1; }
+grep -q 'Leaflow: RTLD_DEFAULT' "$OS_POSIX_CPP" || { echo "ERROR: RTLD_DEFAULT patch missing in $OS_POSIX_CPP" >&2; exit 1; }
+echo ">>> RTLD_DEFAULT static-lookup patch verified in jni_util_md.c and os_posix.cpp"
+
 build_slice() {
   local conf_name="$1"
   local target_triple="$2"
