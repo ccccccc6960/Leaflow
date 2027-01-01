@@ -177,6 +177,79 @@ grep -q 'Leaflow: print_context no-op' "$BSD_ZERO_CPP" || { echo "ERROR: print_c
 grep -q 'Leaflow: print_register_info no-op' "$BSD_ZERO_CPP" || { echo "ERROR: print_register_info patch missing after patch" >&2; exit 1; }
 echo "bsd_zero print_context patch applied and verified: $BSD_ZERO_CPP"
 
+# Crash-report audit v2 (build #19: VMError::report -> os::print_tos_pc
+# recursed after print_context/print_register_info were no-oped).
+# Audited every ShouldNotCallThis() in os_bsd_zero.cpp:
+#   os::get_sender_for_C_frame(frame*), os::Posix::ucontext_get_pc,
+#   os::Posix::ucontext_set_pc, os::fetch_frame_from_context (both
+#   overloads), os::fetch_bcp_from_context,
+#   os::pd_hotspot_signal_handler (yellow/red/unsafe branches +
+#   2 commented-out), os::print_context, os::print_register_info.
+# The ucontext/fetch_*/print_* ones are patched above; the remaining
+# get_sender_for_C_frame and pd_hotspot_signal_handler stubs are made
+# safe here (fall through to return frame() / return false), so no
+# ShouldNotCallThis(); is left in the file. os::print_tos_pc is not in
+# os_bsd_zero.cpp: it is defined in share/runtime/os.cpp and walks the
+# stack, so it is no-oped there instead.
+OS_CPP="$MOBILE_SRC/src/hotspot/share/runtime/os.cpp"
+if grep -q 'Leaflow: crash-report audit v2' "$BSD_ZERO_CPP" && grep -q 'Leaflow: print_tos_pc no-op' "$OS_CPP"; then
+  echo "crash-report audit v2 patch already applied, skipping."
+else
+  python3 - "$BSD_ZERO_CPP" "$OS_CPP" <<'PYEOF'
+import re, sys
+bsd_path, os_path = sys.argv[1], sys.argv[2]
+with open(bsd_path) as f:
+    bsd = f.read()
+with open(os_path) as f:
+    osc = f.read()
+for sig in ["frame os::get_sender_for_C_frame(frame* fr)",
+            "os::Posix::ucontext_get_pc", "os::Posix::ucontext_set_pc",
+            "os::fetch_frame_from_context", "os::fetch_bcp_from_context",
+            "bool os::pd_hotspot_signal_handler",
+            "void os::print_context", "void os::print_register_info"]:
+    if sig not in bsd:
+        print(f"ERROR: audited signature {sig!r} not found in {bsd_path}", file=sys.stderr)
+        sys.exit(1)
+count = bsd.count("ShouldNotCallThis();")
+if "Leaflow: crash-report audit v2" in bsd and count == 0:
+    print("bsd_zero part already applied")
+elif count == 6:
+    bsd = bsd.replace("ShouldNotCallThis();",
+        "/* Leaflow: crash-report audit v2: safe no-op, fall through to the safe return below */")
+else:
+    print(f"ERROR: expected 6 remaining ShouldNotCallThis(); in {bsd_path} "
+          f"(get_sender_for_C_frame + pd_hotspot_signal_handler), found {count}", file=sys.stderr)
+    sys.exit(1)
+if "ShouldNotCallThis();" in bsd:
+    print(f"ERROR: ShouldNotCallThis(); still present in {bsd_path}", file=sys.stderr)
+    sys.exit(1)
+if "Leaflow: print_tos_pc no-op" in osc:
+    print("os.cpp part already applied")
+else:
+    osc, n = re.subn(r"(void os::print_tos_pc\s*\(outputStream\s*\*\s*st,\s*const void\s*\*\s*context\)\s*\{)",
+        lambda m: m.group(1) + "\n  // Leaflow: print_tos_pc no-op; VMError::report calls this after a"
+        "\n  // fatal signal and walking the stack here recursed into crash_handler."
+        "\n  (void)st; (void)context; return;", osc, count=1)
+    if n != 1:
+        idx = osc.find("print_tos_pc")
+        print(f"ERROR: expected original for print_tos_pc not found in {os_path}", file=sys.stderr)
+        print(osc[max(0, idx - 200):idx + 600] if idx >= 0 else osc[:1000], file=sys.stderr)
+        sys.exit(1)
+with open(bsd_path, "w") as f:
+    f.write(bsd)
+with open(os_path, "w") as f:
+    f.write(osc)
+print(f"patched {bsd_path} and {os_path}")
+PYEOF
+fi
+if grep -q 'ShouldNotCallThis();' "$BSD_ZERO_CPP"; then
+  echo "ERROR: ShouldNotCallThis(); still present in os_bsd_zero.cpp" >&2
+  exit 1
+fi
+grep -q 'Leaflow: crash-report audit v2' "$BSD_ZERO_CPP" || { echo "ERROR: crash-report audit v2 patch missing in $BSD_ZERO_CPP" >&2; exit 1; }
+grep -q 'Leaflow: print_tos_pc no-op' "$OS_CPP" || { echo "ERROR: print_tos_pc patch missing in $OS_CPP" >&2; exit 1; }
+echo "crash-report audit v2 patch applied and verified: $BSD_ZERO_CPP, $OS_CPP"
+
 build_slice() {
   local conf_name="$1"
   local target_triple="$2"
